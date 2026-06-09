@@ -16,7 +16,7 @@ A polished static Web App for `2048cupcakes.app`.
 - Share score button.
 - Installable PWA with offline cache.
 - SEO support pages: How to Play, Strategy, Cupcake Tiles, Unblocked, Privacy, Terms.
-- Original UI, text, tile names, and vector icon assets.
+- Original UI, text, tile names, and generated cupcake tile assets.
 
 ## Preview and QA
 
