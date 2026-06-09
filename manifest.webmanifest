@@ -1,0 +1,43 @@
+{
+  "id": "/",
+  "name": "2048 Cupcakes",
+  "short_name": "Cupcakes 2048",
+  "description": "A polished cupcake-themed 2048 puzzle with daily challenge, blitz mode, hints, achievements, and offline support.",
+  "lang": "en-US",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "background_color": "#fffbf7",
+  "theme_color": "#fffbf7",
+  "categories": ["games", "puzzle", "entertainment"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

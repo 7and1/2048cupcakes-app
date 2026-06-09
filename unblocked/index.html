@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>2048 Cupcakes Unblocked - Play Online in Your Browser</title>
+    <meta name="description" content="Play 2048 Cupcakes Unblocked instantly in your browser. No download, mobile-friendly controls, Daily Challenge, Blitz Mode, hints, achievements, and offline PWA support." />
+    <meta name="application-name" content="2048 Cupcakes" />
+    <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1" />
+    <meta name="theme-color" content="#fffbf7" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="2048 Cupcakes" />
+    <meta property="og:site_name" content="2048 Cupcakes" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="2048 Cupcakes Unblocked" />
+    <meta property="og:description" content="Play the browser-based 2048 Cupcakes puzzle instantly with daily challenge, blitz mode, and offline install support." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://2048cupcakes.app/unblocked/" />
+    <meta property="og:image" content="https://2048cupcakes.app/assets/share-card.png" />
+    <meta property="og:image:alt" content="2048 Cupcakes illustrated game board and logo." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="2048 Cupcakes Unblocked" />
+    <meta name="twitter:description" content="Open 2048 Cupcakes in a browser tab, play with touch or keyboard controls, and install it for faster repeat sessions." />
+    <meta name="twitter:image" content="https://2048cupcakes.app/assets/share-card.png" />
+    <meta name="twitter:image:alt" content="2048 Cupcakes illustrated game board and logo." />
+    <link rel="canonical" href="https://2048cupcakes.app/unblocked/" />
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "2048 Cupcakes",
+        "applicationCategory": "Game",
+        "operatingSystem": "Any modern web browser",
+        "genre": ["Puzzle", "Casual", "Strategy"],
+        "playMode": "SinglePlayer",
+        "description": "A browser-based cupcake-themed 2048 puzzle with daily challenge, blitz mode, hints, achievements, and PWA offline support.",
+        "url": "https://2048cupcakes.app/unblocked/",
+        "image": "https://2048cupcakes.app/assets/share-card.png",
+        "inLanguage": "en-US",
+        "isAccessibleForFree": true
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#board">Skip to board</a>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="2048 Cupcakes home">
+          <span class="brand-mark" aria-hidden="true">🧁</span>
+          <span>
+            <strong>2048 Cupcakes</strong>
+            <small>daily dessert puzzle</small>
+          </span>
+        </a>
+        <nav class="site-nav" aria-label="Main navigation">
+          <a href="/how-to-play/">How to play</a>
+          <a href="/strategy/">Strategy</a>
+          <a href="/cupcake-tiles/">Tiles</a>
+          <a href="/unblocked/" aria-current="page">Unblocked</a>
+        </nav>
+      </header>
+
+      <main>
+        <section class="play-stage" id="game" aria-labelledby="hero-title">
+          <div class="hero-copy">
+            <p class="eyebrow">Original no-download web game</p>
+            <h1 id="hero-title">2048 Cupcakes Unblocked</h1>
+            <p class="hero-text">
+              Open the cupcake merge puzzle without downloads, signups, or setup. The board stays first, with touch and keyboard controls ready in the browser.
+            </p>
+            <div class="hero-actions">
+              <a class="button primary" href="#board">Play board</a>
+              <button class="button secondary" id="installButton" type="button" hidden>Install app</button>
+            </div>
+          </div>
+          <div class="game-panel">
+            <div class="score-row">
+              <div class="stat-card"><span>Score</span><strong id="score">0</strong></div>
+              <div class="stat-card"><span>Best</span><strong id="bestScore">0</strong></div>
+              <div class="stat-card"><span>Moves</span><strong id="moves">0</strong></div>
+              <div class="stat-card timer-stat" id="timerStat" hidden><span>Time</span><strong id="timer">90</strong></div>
+            </div>
+
+            <div class="game-toolbar" aria-label="Game controls">
+              <div class="mode-group" role="group" aria-label="Choose game mode">
+                <button class="mode-button active" data-mode="classic" type="button">Classic</button>
+                <button class="mode-button" data-mode="daily" type="button">Daily</button>
+                <button class="mode-button" data-mode="blitz" type="button">Blitz 90s</button>
+              </div>
+              <label class="theme-picker">
+                <span>Theme</span>
+                <select id="themeSelect" aria-label="Choose tile theme">
+                  <option value="cupcakes">Cupcakes</option>
+                  <option value="donuts">Donuts</option>
+                  <option value="pizza">Pizza</option>
+                  <option value="candy">Candy</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="status-strip">
+              <span id="modeLabel">Classic run</span>
+              <span id="comboLabel">Combo x0</span>
+              <span id="dailySeedLabel"></span>
+            </div>
+
+            <div class="board-wrap">
+              <div class="board" id="board" role="grid" aria-roledescription="sliding tile puzzle" aria-label="2048 Cupcakes board" aria-describedby="controlHelp gameStatus" aria-rowcount="4" aria-colcount="4" tabindex="0"></div>
+              <div class="overlay" id="resultOverlay" hidden>
+                <div class="overlay-card">
+                  <p class="overlay-kicker" id="overlayKicker">Game over</p>
+                  <h2 id="overlayTitle">Nice run!</h2>
+                  <p id="overlayText">Start a new board or keep practicing.</p>
+                  <div class="overlay-actions">
+                    <button class="button primary" id="overlayNew" type="button">New game</button>
+                    <button class="button secondary" id="overlayContinue" type="button">Keep board</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-grid" role="group" aria-label="Game action buttons">
+              <button class="button primary" id="newGame" type="button">New game</button>
+              <button class="button secondary" id="undoMove" type="button">Undo</button>
+              <button class="button secondary" id="shuffleBoard" type="button">Frosting shuffle</button>
+              <button class="button secondary" id="hintMove" type="button">Hint</button>
+              <button class="button secondary" id="shareScore" type="button">Share</button>
+              <button class="button ghost" id="soundToggle" type="button" aria-pressed="false">Sound off</button>
+            </div>
+
+            <p class="control-help" id="controlHelp">Desktop: arrow keys or WASD. Mobile: swipe on the board. Goal: combine matching tiles until you reach the 2048 Ultimate cupcake.</p>
+            <p class="sr-only" id="gameStatus" aria-live="polite" aria-atomic="true"></p>
+          </div>
+
+          <aside class="side-panel" aria-label="Progress and game info">
+            <section class="quest-card">
+              <div class="section-heading">
+                <p class="eyebrow">Today’s mini quest</p>
+                <h2 id="questTitle">Loading quest</h2>
+              </div>
+              <div class="progress-track" aria-hidden="true"><span id="questProgressBar"></span></div>
+              <p id="questProgressText">0%</p>
+            </section>
+
+            <section class="tile-ladder-card">
+              <div class="section-heading">
+                <p class="eyebrow">Tile ladder</p>
+                <h2>Unlock flavors</h2>
+              </div>
+              <div id="tileLadder" class="tile-ladder"></div>
+            </section>
+
+            <section class="achievements-card">
+              <div class="section-heading">
+                <p class="eyebrow">Local achievements</p>
+                <h2>Progress</h2>
+              </div>
+              <div id="achievements" class="achievements"></div>
+            </section>
+          </aside>
+        </section>
+
+        <section class="content-section" aria-labelledby="unblocked-title">
+          <h2 id="unblocked-title">About the unblocked browser version</h2>
+          <div class="content-grid">
+            <article><h3>No download</h3><p>The game runs as a static web app. Open the page, press Play, and use arrow keys or swipes without creating an account.</p></article>
+            <article><h3>Works on phones and laptops</h3><p>The responsive board, touch gestures, keyboard controls, and UTC-based daily seed are built for quick repeat sessions on modern browsers.</p></article>
+            <article><h3>Install after the first visit</h3><p>Once the static assets are cached, you can reopen the puzzle faster, keep local progress on the device, and continue playing even when the network is flaky.</p></article>
+          </div>
+        </section>
+
+        <section class="content-section proof-section" aria-labelledby="why-title">
+          <div class="section-intro">
+            <div>
+              <p class="eyebrow">Built different</p>
+              <h2 id="why-title">Why this version fits 2048cupcakes.app</h2>
+            </div>
+            <p>
+              A classic merge board with original cupcake art, useful modes, and support pages that serve the game instead of imitating older cupcake clones.
+            </p>
+          </div>
+          <div class="content-grid proof-grid">
+            <article>
+              <span class="proof-badge" aria-hidden="true">01</span>
+              <h3>Actual replay value</h3>
+              <p>
+                Daily Challenge, Blitz Mode, hint scoring, local achievements, tile ladder progress, undo, shuffle, sound feedback, and mobile-first gestures all sit on top of the familiar 2048 loop.
+              </p>
+            </article>
+            <article>
+              <span class="proof-badge" aria-hidden="true">02</span>
+              <h3>Original visual identity</h3>
+              <p>
+                The UI, copy, palette, and cupcake tile illustrations are original project assets. No copied cupcake photos, bakery names, tile legends, or older clone presentation.
+              </p>
+            </article>
+            <article>
+              <span class="proof-badge" aria-hidden="true">03</span>
+              <h3>Useful support pages</h3>
+              <p>
+                How-to-play, strategy, tile meanings, and unblocked browser-play pages help players understand the game without becoming thin doorway pages.
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>2048 Cupcakes is an original browser puzzle inspired by classic sliding merge games. Not affiliated with any bakery, app store title, or older cupcake-themed 2048 clone.</p>
+        <nav aria-label="Footer navigation">
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+          <a href="/sitemap.xml">Sitemap</a>
+        </nav>
+      </footer>
+    </div>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

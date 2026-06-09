@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="2048 Cupcakes app icon">
+  <defs>
+    <linearGradient id="bg" x1="18" y1="10" x2="110" y2="120" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff3f7"/>
+      <stop offset="1" stop-color="#ffd2e1"/>
+    </linearGradient>
+    <linearGradient id="frost" x1="28" y1="24" x2="100" y2="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#ffc6d8"/>
+      <stop offset="1" stop-color="#ff8fb0"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <path d="M31 68c0-12 10-19 19-17 3-12 22-17 31-5 11-3 22 5 22 18 0 12-11 22-26 22H55c-14 0-24-7-24-18Z" fill="url(#frost)" stroke="#7d4054" stroke-width="4"/>
+  <path d="M40 79h48l-7 34H47L40 79Z" fill="#ffe3b4" stroke="#7d4054" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M51 83l3 26M64 83v27M77 83l-3 26" stroke="#c87b5a" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+  <circle cx="53" cy="55" r="3" fill="#7bb5ff"/>
+  <circle cx="66" cy="48" r="3" fill="#ffd54a"/>
+  <circle cx="78" cy="57" r="3" fill="#7bd88f"/>
+  <text x="64" y="35" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" font-weight="800" fill="#7d4054">2048</text>
+</svg>
