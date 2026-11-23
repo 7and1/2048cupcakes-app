@@ -517,6 +517,9 @@ h1 {
 .overlay-card p { color: var(--muted); line-height: 1.55; }
 .overlay-actions { justify-content: center; }
 
+.restart-dialog { border: 0; color: var(--ink); }
+.restart-dialog::backdrop { background: rgba(47, 40, 48, .68); }
+
 .action-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

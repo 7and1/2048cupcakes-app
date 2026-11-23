@@ -45,9 +45,18 @@
         "isAccessibleForFree": true
       }
     </script>
+    <noscript>
+      <style>
+        .skip-link[href="#board"],
+        .play-stage .hero-actions,
+        .play-stage .side-panel,
+        .game-panel > :not(noscript) { display: none; }
+      </style>
+    </noscript>
   </head>
   <body>
     <a class="skip-link" href="#board">Skip to board</a>
+    <noscript><a class="skip-link" href="#gameUnavailableTitle">Skip to game status</a></noscript>
     <div class="page-shell">
       <header class="site-header">
         <a class="brand" href="/" aria-label="2048 Cupcakes home">
@@ -79,6 +88,13 @@
             </div>
           </div>
           <div class="game-panel">
+            <noscript>
+              <section aria-labelledby="gameUnavailableTitle">
+                <h2 id="gameUnavailableTitle" tabindex="-1">Game unavailable</h2>
+                <p>2048 Cupcakes needs JavaScript to run. Enable JavaScript and reload this page to play.</p>
+                <p><a href="/how-to-play/">Read how to play</a></p>
+              </section>
+            </noscript>
             <div class="score-row">
               <div class="stat-card"><span>Score</span><strong id="score">0</strong></div>
               <div class="stat-card"><span>Best</span><strong id="bestScore">0</strong></div>
@@ -210,6 +226,15 @@
         </nav>
       </footer>
     </div>
+
+    <dialog class="overlay-card restart-dialog" id="restartDialog" aria-labelledby="restartTitle" aria-describedby="restartDescription">
+      <h2 id="restartTitle">Start a new game?</h2>
+      <p id="restartDescription">Starting a new game will replace your current board.</p>
+      <form class="overlay-actions" method="dialog">
+        <button class="button secondary" id="restartCancel" type="submit" value="cancel" autofocus>Keep playing</button>
+        <button class="button primary" type="submit" value="restart">Start new game</button>
+      </form>
+    </dialog>
 
     <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
     <script src="/app.js" defer></script>

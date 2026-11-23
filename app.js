@@ -151,6 +151,7 @@
     modeButtons: [...document.querySelectorAll('.mode-button')],
     themeSelect: $('#themeSelect'),
     newGame: $('#newGame'),
+    restartDialog: $('#restartDialog'),
     undoMove: $('#undoMove'),
     shuffleBoard: $('#shuffleBoard'),
     hintMove: $('#hintMove'),
@@ -741,6 +742,7 @@
     announce(message);
     render();
     resetTimer();
+    dom.board.focus();
   }
 
   function modeLabel(mode) {
@@ -1080,6 +1082,7 @@
   }
 
   function handleKeydown(event) {
+    if (dom.restartDialog?.open) return;
     const tag = event.target?.tagName?.toLowerCase();
     if (['input', 'select', 'textarea', 'button'].includes(tag)) return;
     const keyMap = {
@@ -1126,9 +1129,36 @@
     document.addEventListener('keydown', handleKeydown);
     setupPointerControls();
 
-    dom.modeButtons.forEach((button) => {
-      button.addEventListener('click', () => startNewGame(button.dataset.mode));
+    let pendingRestart = null;
+
+    function requestNewGame(event) {
+      if (pendingRestart) return;
+      const trigger = event.currentTarget;
+      const mode = trigger.dataset.mode || state.mode;
+      if (state.over || state.moves === 0) {
+        startNewGame(mode);
+        return;
+      }
+      if (!dom.restartDialog?.showModal) {
+        if (window.confirm('Start a new game and replace your current board?')) startNewGame(mode);
+        else trigger.focus();
+        return;
+      }
+
+      pendingRestart = { trigger, mode };
+      dom.restartDialog.returnValue = '';
+      dom.restartDialog.showModal();
+    }
+
+    dom.restartDialog?.addEventListener('close', () => {
+      if (!pendingRestart) return;
+      const { trigger, mode } = pendingRestart;
+      pendingRestart = null;
+      if (dom.restartDialog.returnValue === 'restart') startNewGame(mode);
+      else trigger.focus();
     });
+
+    dom.modeButtons.forEach((button) => button.addEventListener('click', requestNewGame));
 
     dom.themeSelect.addEventListener('change', () => {
       state.theme = dom.themeSelect.value;
@@ -1140,8 +1170,8 @@
       render();
     });
 
-    dom.newGame.addEventListener('click', () => startNewGame(state.mode));
-    dom.overlayNew.addEventListener('click', () => startNewGame(state.mode));
+    dom.newGame.addEventListener('click', requestNewGame);
+    dom.overlayNew.addEventListener('click', requestNewGame);
     dom.overlayContinue.addEventListener('click', () => {
       state.continued = true;
       persistState();
