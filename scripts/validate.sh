@@ -7,10 +7,39 @@ node --check app.js
 node --check service-worker.js
 python3 -m json.tool manifest.webmanifest >/dev/null
 
+list_validation_files() {
+  python3 - "$1" <<'PY'
+import os
+import sys
+
+source_suffixes = ('.html', '.css', '.js', '.md', '.webmanifest', '.yaml', '.yml')
+source_scan = sys.argv[1] == 'source'
+
+
+def regular_files(directory):
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.path == './.git':
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                yield from regular_files(entry.path)
+            elif entry.is_file(follow_symlinks=False):
+                yield entry
+
+
+for entry in regular_files('.'):
+    name = entry.name
+    if source_scan:
+        if name.endswith(source_suffixes):
+            sys.stdout.buffer.write(os.fsencode(entry.path) + b'\0')
+    elif (name.startswith('.env') or name.endswith(('.pem', '.p12'))
+          or any(word in name.lower() for word in ('secret', 'credential', 'key'))):
+        sys.stdout.buffer.write(os.fsencode(entry.path) + b'\n')
+PY
+}
+
 legacy_matches="$(
-  find . -path ./.git -prune -o \
-    -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.md' -o -name '*.webmanifest' -o -name '*.yaml' -o -name '*.yml' \) \
-    -print0 | xargs -0 grep -nE "hero-card|mini-board|game-layout|#ffadc7|#fff8fb|2048cupcakes-static-v4|font-size:.*vw|letter-spacing: -" || true
+  list_validation_files source | xargs -0 grep -nE "hero-card|mini-board|game-layout|#ffadc7|#fff8fb|2048cupcakes-static-v4|font-size:.*vw|letter-spacing: -" || true
 )"
 
 if [ -n "$legacy_matches" ]; then
@@ -20,9 +49,7 @@ if [ -n "$legacy_matches" ]; then
 fi
 
 secret_like_files="$(
-  find . -path ./.git -prune -o \
-    -type f \( -name '.env*' -o -iname '*secret*' -o -iname '*credential*' -o -iname '*key*' -o -name '*.pem' -o -name '*.p12' \) \
-    -print
+  list_validation_files secret
 )"
 
 if [ -n "$secret_like_files" ]; then

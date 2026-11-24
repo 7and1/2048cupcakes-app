@@ -417,6 +417,7 @@
       if (!['classic', 'daily', 'blitz'].includes(parsed.mode)) parsed.mode = 'classic';
       parsed.version = VERSION;
       parsed.best = getBest(parsed.mode);
+      parsed.mergedIndices = Array.isArray(parsed.mergedIndices) ? parsed.mergedIndices : [];
       parsed.previous = normalizeSnapshot(parsed.previous, parsed.mode);
       if (parsed.mode === 'blitz') {
         const fallbackTime = Number.isFinite(parsed.timeLeft) ? parsed.timeLeft : 90;
@@ -471,6 +472,15 @@
     }
 
     return false;
+  }
+
+  function finishExpiredBlitz() {
+    if (!syncBlitzClock(true)) return false;
+    window.clearInterval(timerId);
+    timerId = null;
+    persistState();
+    render();
+    return true;
   }
 
   function spawnTile() {
@@ -589,11 +599,13 @@
   }
 
   function performMove(direction) {
+    if (finishExpiredBlitz()) return;
     if (state.over) {
       toast('This board is over. Start a new game or undo the last move.');
       announce('This board is over. Start a new game or undo the last move.');
       return;
     }
+    if (waitingOnWin()) return;
 
     const result = simulateMove(state.board, direction);
     if (!result.moved) {
@@ -661,7 +673,7 @@
   }
 
   function shuffleBoard() {
-    if (state.over) return;
+    if (finishExpiredBlitz() || state.over || waitingOnWin()) return;
     if (state.shuffleLeft <= 0) {
       toast('Frosting shuffle is already used for this run.');
       announce('Frosting shuffle is already used for this run.');
@@ -703,6 +715,7 @@
   }
 
   function showHint() {
+    if (finishExpiredBlitz()) return;
     if (state.over) {
       toast('No hint available after game over.');
       announce('No hint is available after game over.');
@@ -786,7 +799,7 @@
     });
     dom.themeSelect.value = state.theme;
     dom.undoMove.disabled = !state.previous;
-    dom.shuffleBoard.disabled = state.shuffleLeft <= 0 || state.over;
+    dom.shuffleBoard.disabled = state.shuffleLeft <= 0 || state.over || waitingOnWin();
     dom.shuffleBoard.textContent = state.shuffleLeft > 0 ? 'Frosting shuffle' : 'Shuffle used';
     dom.soundToggle.textContent = soundOn ? 'Sound on' : 'Sound off';
     dom.soundToggle.setAttribute('aria-pressed', String(soundOn));
@@ -800,14 +813,18 @@
 
   function renderBoard() {
     const highest = maxTile(state.board);
-    dom.board.textContent = '';
-    const fragment = document.createDocumentFragment();
+    const rows = Array.from({ length: GRID }, (_, index) => {
+      const row = document.createElement('div');
+      row.className = 'board-row';
+      row.setAttribute('role', 'row');
+      row.setAttribute('aria-rowindex', String(index + 1));
+      return row;
+    });
 
     state.board.forEach((value, index) => {
       const tile = document.createElement('div');
       tile.className = 'tile';
       tile.setAttribute('role', 'gridcell');
-      tile.setAttribute('aria-rowindex', String(Math.floor(index / GRID) + 1));
       tile.setAttribute('aria-colindex', String(index % GRID + 1));
 
       if (value === 0) {
@@ -828,9 +845,9 @@
         if (value === highest && highest >= 128) tile.title = 'Current highest tile';
       }
 
-      fragment.appendChild(tile);
+      rows[Math.floor(index / GRID)].appendChild(tile);
     });
-    dom.board.appendChild(fragment);
+    dom.board.replaceChildren(...rows);
     lastMoveDirection = null;
     lastShuffleMotion = false;
   }
@@ -868,8 +885,14 @@
     return inner;
   }
 
+  function waitingOnWin() {
+    return state.won && !state.continued;
+  }
+
   function renderOverlay() {
-    const shouldShowWin = state.won && !state.continued;
+    const wasHidden = dom.resultOverlay.hidden;
+    const activeElement = document.activeElement;
+    const shouldShowWin = waitingOnWin();
     const shouldShowOver = state.over;
     dom.resultOverlay.hidden = !(shouldShowWin || shouldShowOver);
 
@@ -883,6 +906,12 @@
       dom.overlayTitle.textContent = 'You reached 2048!';
       dom.overlayText.textContent = 'Keep going for a super tile, or start a fresh challenge.';
       dom.overlayContinue.hidden = false;
+    }
+
+    if (wasHidden && !dom.resultOverlay.hidden && activeElement === dom.board) {
+      (shouldShowOver ? dom.overlayNew : dom.overlayContinue).focus({ preventScroll: true });
+    } else if (shouldShowOver && activeElement === dom.overlayContinue) {
+      dom.overlayNew.focus({ preventScroll: true });
     }
   }
 
@@ -1074,17 +1103,16 @@
     if (state.mode === 'blitz' && !state.over) {
       timerId = window.setInterval(() => {
         if (state.mode !== 'blitz' || state.over) return;
-        syncBlitzClock(true);
+        if (finishExpiredBlitz()) return;
+        dom.timer.textContent = String(state.timeLeft);
         persistState();
-        render();
       }, 500);
     }
   }
 
   function handleKeydown(event) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     if (dom.restartDialog?.open) return;
-    const tag = event.target?.tagName?.toLowerCase();
-    if (['input', 'select', 'textarea', 'button'].includes(tag)) return;
     const keyMap = {
       ArrowUp: 'up',
       ArrowRight: 'right',
@@ -1126,7 +1154,7 @@
   }
 
   function setupEvents() {
-    document.addEventListener('keydown', handleKeydown);
+    dom.board.addEventListener('keydown', handleKeydown);
     setupPointerControls();
 
     let pendingRestart = null;
@@ -1173,9 +1201,11 @@
     dom.newGame.addEventListener('click', requestNewGame);
     dom.overlayNew.addEventListener('click', requestNewGame);
     dom.overlayContinue.addEventListener('click', () => {
+      if (finishExpiredBlitz()) return;
       state.continued = true;
       persistState();
       render();
+      dom.board.focus({ preventScroll: true });
       toast('Keep going. Super tiles are possible.');
       announce('Keep going. Super tiles are possible.');
     });
@@ -1218,7 +1248,7 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || state.mode !== 'blitz') return;
-      syncBlitzClock(true);
+      if (finishExpiredBlitz()) return;
       persistState();
       render();
       resetTimer();
