@@ -99,14 +99,14 @@
               <div class="stat-card"><span>Score</span><strong id="score">0</strong></div>
               <div class="stat-card"><span>Best</span><strong id="bestScore">0</strong></div>
               <div class="stat-card"><span>Moves</span><strong id="moves">0</strong></div>
-              <div class="stat-card timer-stat" id="timerStat" hidden><span>Time</span><strong id="timer">90</strong></div>
+              <div class="stat-card timer-stat" id="timerStat" hidden><span>Seconds left</span><strong id="timer">90</strong></div>
             </div>
 
             <div class="game-toolbar" aria-label="Game controls">
               <div class="mode-group" role="group" aria-label="Choose game mode">
-                <button class="mode-button active" data-mode="classic" type="button">Classic</button>
-                <button class="mode-button" data-mode="daily" type="button">Daily</button>
-                <button class="mode-button" data-mode="blitz" type="button">Blitz 90s</button>
+                <button class="mode-button active" data-mode="classic" type="button" aria-pressed="true">Classic</button>
+                <button class="mode-button" data-mode="daily" type="button" aria-pressed="false">Daily</button>
+                <button class="mode-button" data-mode="blitz" type="button" aria-pressed="false">Blitz 90s</button>
               </div>
               <label class="theme-picker">
                 <span>Theme</span>
@@ -126,15 +126,16 @@
             </div>
 
             <div class="board-wrap">
-              <div class="board" id="board" role="grid" aria-roledescription="sliding tile puzzle" aria-label="2048 Cupcakes board" aria-describedby="controlHelp gameStatus" aria-rowcount="4" aria-colcount="4" tabindex="0"></div>
-              <div class="overlay" id="resultOverlay" hidden>
+              <div class="board" id="board" role="grid" aria-roledescription="sliding tile puzzle" aria-label="2048 Cupcakes board" aria-describedby="controlHelp saveStatus" aria-rowcount="4" aria-colcount="4" tabindex="0"></div>
+              <div class="overlay" id="resultOverlay" role="group" aria-labelledby="overlayKicker overlayTitle" aria-describedby="overlayText" hidden>
                 <div class="overlay-card">
                   <p class="overlay-kicker" id="overlayKicker">Game over</p>
                   <h2 id="overlayTitle">Nice run!</h2>
                   <p id="overlayText">Start a new board or keep practicing.</p>
                   <div class="overlay-actions">
                     <button class="button primary" id="overlayNew" type="button">New game</button>
-                    <button class="button secondary" id="overlayContinue" type="button">Keep board</button>
+                    <button class="button secondary" id="overlayContinue" type="button">Keep playing</button>
+                    <button class="button secondary" id="overlayUndo" type="button" hidden>Undo last move</button>
                   </div>
                 </div>
               </div>
@@ -149,7 +150,8 @@
               <button class="button ghost" id="soundToggle" type="button" aria-pressed="false">Sound off</button>
             </div>
 
-            <p class="control-help" id="controlHelp">Desktop: focus the board, then use arrow keys or WASD. Mobile: swipe on the board. Goal: combine matching tiles until you reach the 2048 Ultimate cupcake.</p>
+            <p class="control-help" id="controlHelp">Use arrow keys or WASD while the board has focus, or swipe on the board. Merge matching tiles to reach the 2048 Ultimate Cupcake.</p>
+            <p class="control-help" id="saveStatus"></p>
             <p class="sr-only" id="gameStatus" aria-live="polite" aria-atomic="true"></p>
           </div>
 
@@ -236,7 +238,7 @@
       </form>
     </dialog>
 
-    <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
+    <div class="toast-stack" id="toastStack" aria-hidden="true"></div>
     <script src="/app.js" defer></script>
   </body>
 </html>

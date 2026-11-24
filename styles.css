@@ -523,6 +523,7 @@ h1 {
 .overlay-actions { justify-content: center; }
 
 .restart-dialog { border: 0; color: var(--ink); }
+.restart-dialog:not([open]) { display: none; }
 .restart-dialog::backdrop { background: rgba(47, 40, 48, .68); }
 
 .action-grid {
