@@ -1,4 +1,4 @@
-const CACHE_NAME = '2048cupcakes-static-v10';
+const CACHE_NAME = '2048cupcakes-static-v11';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

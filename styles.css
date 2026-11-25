@@ -545,6 +545,8 @@ h1 {
   margin: .9rem 0 0;
 }
 
+#controlHelp { margin: 0 0 .5rem; }
+
 .side-panel {
   grid-area: side;
   display: grid;

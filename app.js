@@ -188,6 +188,7 @@
   let lastMoveDirection = null;
   let lastShuffleMotion = false;
   let announceFrame = null;
+  let pendingQuestMessage = '';
 
   function getStorageItem(key) {
     try {
@@ -318,12 +319,14 @@
     return normalized;
   }
 
-  function announce(message) {
+  function announce(message, questMessage) {
     if (!dom.gameStatus) return;
+    if (questMessage) pendingQuestMessage = questMessage;
     dom.gameStatus.textContent = '';
     if (announceFrame) window.cancelAnimationFrame(announceFrame);
     announceFrame = window.requestAnimationFrame(() => {
-      dom.gameStatus.textContent = message;
+      dom.gameStatus.textContent = pendingQuestMessage ? `${message} ${pendingQuestMessage}` : message;
+      pendingQuestMessage = '';
       announceFrame = null;
     });
   }
@@ -663,7 +666,7 @@
       message = `Game over. Final score ${formatNumber(state.score)} with a highest tile of ${highest}.`;
     }
 
-    announce(questMessage ? `${message} ${questMessage}` : message);
+    announce(message, questMessage);
     persistState();
     render();
   }
@@ -674,7 +677,11 @@
       announce('No move to undo yet.');
       return;
     }
-    restoreSnapshot(state.previous);
+    // The board snapshot can be older than the current Blitz clock.
+    const previous = state.mode === 'blitz'
+      ? { ...state.previous, timeLeft: state.timeLeft, timerEndsAt: state.timerEndsAt }
+      : state.previous;
+    restoreSnapshot(previous);
     playSound('move');
     const message = `Last move undone.${blitzTimeIsUp() ? ' Blitz time is up.' : ''}`;
     toast(message);
@@ -1169,7 +1176,7 @@
   function setupPointerControls() {
     let start = null;
     dom.board.addEventListener('pointerdown', (event) => {
-      if (start || !event.isPrimary || event.button !== 0) return;
+      if (start || event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)) return;
       start = { x: event.clientX, y: event.clientY, id: event.pointerId };
       dom.board.setPointerCapture?.(event.pointerId);
     });
@@ -1231,7 +1238,9 @@
       if (!pendingRestart) return;
       const { trigger, mode } = pendingRestart;
       pendingRestart = null;
-      if (dom.restartDialog.returnValue === 'restart') startNewGame(mode);
+      const { returnValue } = dom.restartDialog;
+      if (returnValue === 'restart') startNewGame(mode);
+      else if (returnValue === 'cancel' && dom.resultOverlay.hidden) dom.board.focus();
       else trigger.focus();
     });
 

@@ -229,7 +229,7 @@ test('the timed mode exposes its selected state and the countdown uses seconds',
 test('a second touch cannot move the board or cancel the primary swipe', () => {
   const game = mount({ saved: active });
   const board = game.byId('board');
-  const primary = { pointerId: 7, isPrimary: true, button: 0, clientX: 90, clientY: 20 };
+  const primary = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 90, clientY: 20 };
   const second = { ...primary, pointerId: 8, isPrimary: false };
   board.fire('pointerdown', primary);
   board.fire('pointerdown', second);
@@ -237,5 +237,90 @@ test('a second touch cannot move the board or cancel the primary swipe', () => {
   board.fire('pointercancel', second);
   assert.equal(game.current().moves, 1);
   board.fire('pointerup', { ...primary, clientX: 20 });
+  assert.equal(game.current().moves, 2);
+});
+
+test('keyboard instructions precede the board on both play routes', () => {
+  for (const route of ['index.html', 'unblocked/index.html']) {
+    const { markup, byId } = mount({ route, saved: active });
+    assert.ok(markup.indexOf('id="controlHelp"') < markup.indexOf('id="board"'), route);
+    assert.match(byId('controlHelp').textContent, /tab .*arrow keys or WASD/i, route);
+    assert.match(byId('controlHelp').textContent, /swipe/i, route);
+  }
+});
+
+test('Keep playing returns to the playable board while Escape returns to the trigger', () => {
+  for (const route of ['index.html', 'unblocked/index.html']) {
+    const game = mount({ route, saved: active });
+    const trigger = game.byId('newGame');
+    const dialog = game.byId('restartDialog');
+    const board = game.byId('board');
+
+    trigger.fire('click');
+    dialog.close();
+    assert.equal(game.document.activeElement, trigger, route);
+
+    trigger.fire('click');
+    dialog.close('cancel');
+    assert.equal(game.document.activeElement?.getAttribute('id'), 'board', route);
+    assert.deepEqual(game.current().board, active.board, route);
+    game.status();
+    assert.equal(board.fire('keydown', { key: 'ArrowLeft' }).defaultPrevented, true, route);
+    assert.equal(game.current().moves, 2, route);
+  }
+});
+
+test('Undo on an expired legacy Blitz board restores tiles and preserves timeout', () => {
+  const previous = { ...active, timeLeft: 20 };
+  const game = mount({ saved: {
+    ...active, version: 3, mode: 'blitz', over: true, timeLeft: 0,
+    board: [4, ...Array(15).fill(0)], moves: 2, previous
+  } });
+  assert.match(game.byId('overlayText').textContent, /time is up/i);
+  game.byId('overlayUndo').fire('click');
+  assert.deepEqual(game.current().board, previous.board);
+  assert.equal(game.current().timeLeft, 0);
+  assert.equal(game.byId('resultOverlay').hidden, false);
+  assert.equal(game.document.activeElement, game.byId('overlayNew'));
+  assert.match(game.status(), /time is up/i);
+  game.advance(500);
+  assert.equal(game.byId('timer').textContent, '0');
+});
+
+test('Undo on a running legacy Blitz board preserves the current deadline', () => {
+  const previous = { ...active, timeLeft: 20 };
+  const game = mount({ saved: { ...active, version: 3, mode: 'blitz', timeLeft: 5, previous } });
+  game.byId('undoMove').fire('click');
+  assert.equal(game.current().timeLeft, 5);
+  assert.equal(game.current().timerEndsAt, now + 5000);
+  game.advance(5000);
+  assert.match(game.status(), /time is up/i);
+  assert.equal(game.byId('resultOverlay').hidden, false);
+});
+
+test('Blitz timeout and a quest completed before the next frame are both announced', () => {
+  const game = mount({ saved: {
+    ...active, mode: 'blitz', timerEndsAt: now + 1000, board: [64, 64, ...Array(14).fill(0)]
+  } });
+  game.byId('board').fire('keydown', { key: 'ArrowLeft' });
+  assert.match(game.byId('questProgressText').textContent, /100%/);
+  game.advance(1000);
+  const status = game.status();
+  assert.match(status, /Blitz time is up\./);
+  assert.match(status, /Quest complete: Reach a 128 tile!/);
+});
+
+test('the first touch on the board can swipe while another touch is held outside it', () => {
+  const game = mount({ saved: active });
+  const board = game.byId('board');
+  const firstOnBoard = {
+    pointerId: 8, pointerType: 'touch', isPrimary: false, button: 0, clientX: 90, clientY: 20
+  };
+  const secondOnBoard = { ...firstOnBoard, pointerId: 9 };
+  board.fire('pointerdown', firstOnBoard);
+  board.fire('pointerdown', secondOnBoard);
+  board.fire('pointerup', { ...secondOnBoard, clientX: 20 });
+  assert.equal(game.current().moves, 1);
+  board.fire('pointerup', { ...firstOnBoard, clientX: 20 });
   assert.equal(game.current().moves, 2);
 });
