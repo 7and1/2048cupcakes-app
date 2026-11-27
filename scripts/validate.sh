@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 
 node --check app.js
 node --check service-worker.js
+for script in assets/app.*.js; do
+  if [ -f "$script" ]; then node --check "$script"; fi
+done
 python3 -m json.tool manifest.webmanifest >/dev/null
 
 list_validation_files() {

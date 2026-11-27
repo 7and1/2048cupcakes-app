@@ -1,7 +1,11 @@
-const CACHE_NAME = '2048cupcakes-static-v11';
+const CACHE_PREFIX = '2048cupcakes-static-';
+const CACHE_NAME = `${CACHE_PREFIX}v12`;
 const STATIC_ASSETS = [
   '/',
   '/index.html',
+  '/assets/styles.46913ee75dcc.css',
+  '/assets/app.66723807418a.js',
+  // Keep these early URLs available to pages already open when this worker takes control.
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
@@ -46,7 +50,8 @@ async function putInCache(request, response) {
 }
 
 async function cacheFirst(request) {
-  const cached = await caches.match(request);
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
   if (cached) return cached;
   return putInCache(request, await fetch(request));
 }
@@ -55,19 +60,24 @@ async function networkFirst(request) {
   try {
     return await putInCache(request, await fetch(request));
   } catch (_) {
-    return caches.match(request) || caches.match('/index.html');
+    const cache = await caches.open(CACHE_NAME);
+    return await cache.match(request) || cache.match('/');
   }
 }
 
 self.addEventListener('install', (event) => {
+  const requests = STATIC_ASSETS.map((path) => new Request(path, { cache: 'reload' }));
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))).then(() => self.clients.claim())
+    caches.keys().then((keys) => Promise.all(keys
+      .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+      .map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
   );
 });
 

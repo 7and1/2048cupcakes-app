@@ -1,13 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
 const root = join(__dirname, '..');
-const app = readFileSync(join(root, 'app.js'), 'utf8');
 const stateKey = '2048cupcakes.active.v3';
 const now = Date.UTC(2026, 10, 24, 18);
 const active = {
@@ -17,14 +18,24 @@ const active = {
   questId: 'reach-128', previous: null
 };
 
+function gameAssets(markup) {
+  return {
+    style: markup.match(/rel="stylesheet" href="([^"]+)"/)?.[1],
+    script: markup.match(/<script src="([^"]+)"/)?.[1]
+  };
+}
+
 // Run the shipped handlers with in-memory events, focus, storage, and time.
-function mount({ route = 'index.html', saved, rejectWrite = false, rejectDialog = false, confirm = false } = {}) {
-  const markup = readFileSync(join(root, route), 'utf8');
+function mount({
+  route = 'index.html', markup = readFileSync(join(root, route), 'utf8'),
+  script = readFileSync(join(root, gameAssets(markup).script), 'utf8'),
+  saved, data = new Map(saved ? [[stateKey, JSON.stringify(saved)]] : []),
+  rejectWrite = false, rejectDialog = false, confirm = false
+} = {}) {
   const elements = new Map();
   const modes = [];
   const frames = new Map();
   const intervals = new Map();
-  const data = new Map(saved ? [[stateKey, JSON.stringify(saved)]] : []);
   const document = { activeElement: null, visibilityState: 'visible' };
   let clock = now;
   let handle = 0;
@@ -108,7 +119,7 @@ function mount({ route = 'index.html', saved, rejectWrite = false, rejectDialog 
     constructor(value = clock) { super(value); }
     static now() { return clock; }
   }
-  runInNewContext(app, { window, document, navigator: {}, Date: Clock }, { filename: 'app.js' });
+  runInNewContext(script, { window, document, navigator: {}, Date: Clock }, { filename: gameAssets(markup).script });
   return {
     byId, modes, markup, document,
     confirmations: () => confirmations,
@@ -324,3 +335,167 @@ test('the first touch on the board can swipe while another touch is held outside
   board.fire('pointerup', { ...firstOnBoard, clientX: 20 });
   assert.equal(game.current().moves, 2);
 });
+
+const release7 = '8834106';
+const release11 = 'd594bdd';
+const origin = 'https://2048cupcakes.app';
+const shellPages = ['/', '/index.html', '/how-to-play/', '/strategy/', '/cupcake-tiles/', '/unblocked/', '/privacy/', '/terms/'];
+const legacyPaths = ['/app.js', '/styles.css'];
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function releaseFile(revision, url) {
+  const path = url.slice(1) + (url.endsWith('/') ? 'index.html' : '');
+  return revision
+    ? execFileSync('git', ['show', `${revision}:${path}`], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
+    : readFileSync(join(root, path));
+}
+
+// Keep the HTTP cache separate from Cache Storage and run the real worker for each release.
+function browserCache() {
+  const http = new Map();
+  const storage = new Map();
+  const requests = [];
+  let release;
+  let offline = false;
+  let controller;
+  const url = (value) => new URL(value.url || value, origin).href;
+  async function fetch(request, options = {}) {
+    if (offline) throw new TypeError('Offline');
+    const key = url(request);
+    const cache = options.cache || request.cache || 'default';
+    requests.push({ key, cache });
+    if (cache === 'default' && http.has(key)) return new Response(http.get(key));
+    try {
+      const bytes = releaseFile(release, new URL(key).pathname);
+      http.set(key, bytes);
+      return new Response(bytes);
+    } catch (_) {
+      return new Response(null, { status: 404 });
+    }
+  }
+  const caches = {
+    async keys() { return [...storage.keys()]; },
+    async delete(name) { return storage.delete(name); },
+    async open(name) {
+      if (!storage.has(name)) storage.set(name, new Map());
+      const entries = storage.get(name);
+      return {
+        async addAll(items) {
+          const responses = await Promise.all(items.map(async (request) => {
+            const response = await fetch(request);
+            if (!response.ok) throw new TypeError(`Cache install failed for ${url(request)}`);
+            return [url(request), response];
+          }));
+          for (const [key, response] of responses) entries.set(key, response);
+        },
+        async put(request, response) { entries.set(url(request), response); },
+        async match(request) { return entries.get(url(request))?.clone(); }
+      };
+    },
+    async match(request) {
+      for (const entries of storage.values()) {
+        const response = entries.get(url(request));
+        if (response) return response.clone();
+      }
+    }
+  };
+  async function update(revision) {
+    release = revision;
+    const worker = releaseFile(revision, '/service-worker.js').toString();
+    if (worker === controller?.worker) return;
+    const handlers = new Map();
+    let waiting = false;
+    const self = {
+      location: { origin },
+      addEventListener: (type, callback) => handlers.set(type, callback),
+      skipWaiting: async () => { waiting = true; },
+      clients: { claim: async () => { controller = { worker, handlers }; } }
+    };
+    class OriginRequest extends Request {
+      constructor(input, options) { super(typeof input === 'string' ? url(input) : input, options); }
+    }
+    runInNewContext(worker, { self, caches, fetch, Request: OriginRequest, URL }, { filename: 'service-worker.js' });
+    const dispatch = async (type) => {
+      let lifetime;
+      handlers.get(type)({ waitUntil: (promise) => { lifetime = promise; } });
+      await lifetime;
+    };
+    await dispatch('install');
+    if (waiting) await dispatch('activate');
+  }
+  async function read(path, mode = 'same-origin') {
+    const request = { url: url(path), method: 'GET', mode };
+    let response;
+    controller.handlers.get('fetch')({ request, respondWith: (promise) => { response = promise; } });
+    const result = await response;
+    assert.ok(result?.ok, `Expected ${path} from the active worker`);
+    return Buffer.from(await result.arrayBuffer());
+  }
+  return {
+    caches, requests, update, read,
+    goOffline() { offline = true; },
+    prime(path, revision) { http.set(url(path), releaseFile(revision, path)); }
+  };
+}
+
+for (const [name, revision] of [['v7', release7], ['v11 with stale JS/CSS', release11]]) {
+  test(`returning visitor from ${name} loads exact game assets offline and preserves play`, async () => {
+    const browser = browserCache();
+    for (const path of legacyPaths) browser.prime(path, release7);
+    await browser.update(revision);
+    const oldMarkup = (await browser.read('/', 'navigate')).toString();
+    const oldAssets = gameAssets(oldMarkup);
+    for (const path of Object.values(oldAssets)) assert.deepEqual(await browser.read(path), releaseFile(release7, path));
+    const oldScript = (await browser.read(oldAssets.script)).toString();
+    const previous = { ...active, mode: 'blitz', timeLeft: 25, timerEndsAt: now + 25000 };
+    const saved = {
+      ...previous, board: [4, ...Array(15).fill(0)], moves: 2, mergedIndices: [],
+      timeLeft: 15, timerEndsAt: now + 15000, previous
+    };
+    const bestKey = '2048cupcakes.best.v3.blitz';
+    const data = new Map([[stateKey, JSON.stringify(saved)], [bestKey, '1024']]);
+    const oldTab = mount({ markup: oldMarkup, script: oldScript, data: new Map(data) });
+    await browser.caches.open('another-app');
+
+    browser.requests.length = 0;
+    await browser.update();
+    browser.goOffline();
+    const markup = (await browser.read('/', 'navigate')).toString();
+    const { script, style } = gameAssets(markup);
+    const newScript = await browser.read(script);
+    assert.equal(hash(newScript), hash(releaseFile(release11, '/app.js')), 'offline JS digest');
+    assert.equal(hash(await browser.read(style)), hash(releaseFile(release11, '/styles.css')), 'offline CSS digest');
+    assert.equal(script, `/assets/app.${hash(newScript).slice(0, 12)}.js`);
+    assert.equal(style, `/assets/styles.${hash(releaseFile(release11, '/styles.css')).slice(0, 12)}.css`);
+    assert.deepEqual(await browser.caches.keys(), ['another-app', '2048cupcakes-static-v12']);
+    assert.ok(browser.requests.length > 0 && browser.requests.every((request) => request.cache === 'reload'));
+    assert.deepEqual(gameAssets((await browser.read('/missing-offline', 'navigate')).toString()), { script, style });
+
+    for (const path of shellPages) {
+      const assets = gameAssets((await browser.read(path, 'navigate')).toString());
+      assert.equal(assets.style, style, path);
+      assert.equal(assets.script, ['/', '/index.html', '/unblocked/'].includes(path) ? script : undefined, path);
+    }
+    for (const path of legacyPaths) assert.deepEqual(await browser.read(path), releaseFile(release7, path));
+    assert.deepEqual(await browser.read('/assets/tiles/cupcakes/2-vanilla-pop.png'), releaseFile(release7, '/assets/tiles/cupcakes/2-vanilla-pop.png'));
+    const board = oldTab.byId('board');
+    board.fire('pointerdown', { pointerId: 1, clientX: 90, clientY: 20 });
+    board.fire('pointerup', { pointerId: 1, clientX: 20, clientY: 20 });
+    board.fire('pointerdown', { pointerId: 1, clientX: 20, clientY: 20 });
+    board.fire('pointerup', { pointerId: 1, clientX: 90, clientY: 20 });
+    assert.equal(oldTab.current().moves, 3, 'old tab still plays after activation');
+
+    assert.equal(data.get(stateKey), JSON.stringify(saved));
+    const game = mount({ markup, script: newScript.toString(), data });
+    assert.match(game.byId('saveStatus').textContent, /saved board loaded/i);
+    assert.equal(game.byId('moves').textContent, '2');
+    assert.equal(game.byId('timer').textContent, '15');
+    game.byId('undoMove').fire('click');
+    assert.deepEqual(game.current().board, previous.board);
+    assert.equal(game.current().timerEndsAt, saved.timerEndsAt);
+    assert.equal(data.get(bestKey), '1024');
+    game.advance(15000);
+    assert.equal(game.byId('timer').textContent, '0');
+    assert.match(game.status(), /time is up/i);
+  });
+}
