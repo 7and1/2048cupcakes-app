@@ -1,11 +1,35 @@
 const CACHE_PREFIX = '2048cupcakes-static-';
-const CACHE_NAME = `${CACHE_PREFIX}v12`;
+const CACHE_NAME = `${CACHE_PREFIX}v13`;
+const GAME_APP = '/assets/cupcakes-v13/app.66723807418a.js';
+const GAME_STYLES = '/assets/cupcakes-v13/styles.46913ee75dcc.css';
+const PRIOR_APP = '/assets/app.66723807418a.js';
+const PRIOR_STYLES = '/assets/styles.46913ee75dcc.css';
+const APP_CHECK = {
+  types: ['text/javascript', 'application/javascript'],
+  sha256: [
+    0x66, 0x72, 0x38, 0x07, 0x41, 0x8a, 0x6c, 0xcf, 0x7f, 0xe6, 0xac, 0x47, 0x22, 0x18, 0xc7, 0x12,
+    0x57, 0x8c, 0x2b, 0x3b, 0x19, 0xf0, 0xca, 0x94, 0xbc, 0x0b, 0x10, 0xf4, 0x5c, 0x2a, 0xbc, 0xf0
+  ]
+};
+const STYLES_CHECK = {
+  types: ['text/css'],
+  sha256: [
+    0x46, 0x91, 0x3e, 0xe7, 0x5d, 0xcc, 0x79, 0x39, 0x9a, 0x06, 0x9f, 0x78, 0x0f, 0x45, 0xf3, 0x54,
+    0x28, 0x4a, 0x9c, 0xd4, 0xb1, 0xb1, 0x08, 0xa9, 0x32, 0xd4, 0x17, 0x05, 0x75, 0x34, 0xef, 0x49
+  ]
+};
+const GAME_ASSET_CHECKS = new Map([
+  [GAME_APP, APP_CHECK], [PRIOR_APP, APP_CHECK], ['/app.js', APP_CHECK],
+  [GAME_STYLES, STYLES_CHECK], [PRIOR_STYLES, STYLES_CHECK], ['/styles.css', STYLES_CHECK]
+]);
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/assets/styles.46913ee75dcc.css',
-  '/assets/app.66723807418a.js',
-  // Keep these early URLs available to pages already open when this worker takes control.
+  GAME_STYLES,
+  GAME_APP,
+  PRIOR_STYLES,
+  PRIOR_APP,
+  // Preserve the published unversioned URLs for archived pages.
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
@@ -42,8 +66,19 @@ function isSameOrigin(request) {
   return new URL(request.url).origin === self.location.origin;
 }
 
+async function matchesGameAsset(response, check) {
+  if (response?.status !== 200) return false;
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (!check.types.includes(type)) return false;
+  const body = await response.clone().arrayBuffer();
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
+  return digest.every((byte, index) => byte === check.sha256[index]);
+}
+
 async function putInCache(request, response) {
   if (!response || !response.ok || !isSameOrigin(request)) return response;
+  const check = GAME_ASSET_CHECKS.get(new URL(request.url).pathname);
+  if (check && !(await matchesGameAsset(response, check))) return Response.error();
   const cache = await caches.open(CACHE_NAME);
   cache.put(request, response.clone());
   return response;
@@ -65,11 +100,31 @@ async function networkFirst(request) {
   }
 }
 
+async function install() {
+  const reload = (path) => new Request(path, { cache: 'reload' });
+  try {
+    // Earlier workers can search every named cache, so validate before writing any game assets.
+    const verified = await Promise.all([...GAME_ASSET_CHECKS].map(async ([path, check]) => {
+      const request = reload(path);
+      const response = await fetch(request);
+      if (!(await matchesGameAsset(response, check))) {
+        throw new Error(`Invalid precache asset: ${path}`);
+      }
+      return [request, response];
+    }));
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(STATIC_ASSETS.filter((path) => !GAME_ASSET_CHECKS.has(path)).map(reload));
+    await Promise.all(verified.map(([request, response]) => cache.put(request, response)));
+  } catch (error) {
+    // Only discard the failed new cache. The active worker retains its offline shell.
+    await caches.delete(CACHE_NAME);
+    throw error;
+  }
+  await self.skipWaiting();
+}
+
 self.addEventListener('install', (event) => {
-  const requests = STATIC_ASSETS.map((path) => new Request(path, { cache: 'reload' }));
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(install());
 });
 
 self.addEventListener('activate', (event) => {

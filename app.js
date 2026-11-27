@@ -151,6 +151,8 @@
     modeButtons: [...document.querySelectorAll('.mode-button')],
     themeSelect: $('#themeSelect'),
     newGame: $('#newGame'),
+    restartDialog: $('#restartDialog'),
+    restartDescription: $('#restartDescription'),
     undoMove: $('#undoMove'),
     shuffleBoard: $('#shuffleBoard'),
     hintMove: $('#hintMove'),
@@ -167,14 +169,17 @@
     overlayText: $('#overlayText'),
     overlayNew: $('#overlayNew'),
     overlayContinue: $('#overlayContinue'),
+    overlayUndo: $('#overlayUndo'),
     toastStack: $('#toastStack'),
     installButton: $('#installButton'),
-    gameStatus: $('#gameStatus')
+    gameStatus: $('#gameStatus'),
+    saveStatus: $('#saveStatus')
   };
 
   if (!dom.board) return;
 
   let state;
+  let restoredRun = false;
   let timerId = null;
   let audioContext = null;
   let deferredInstallPrompt = null;
@@ -183,6 +188,7 @@
   let lastMoveDirection = null;
   let lastShuffleMotion = false;
   let announceFrame = null;
+  let pendingQuestMessage = '';
 
   function getStorageItem(key) {
     try {
@@ -313,12 +319,14 @@
     return normalized;
   }
 
-  function announce(message) {
+  function announce(message, questMessage) {
     if (!dom.gameStatus) return;
+    if (questMessage) pendingQuestMessage = questMessage;
     dom.gameStatus.textContent = '';
     if (announceFrame) window.cancelAnimationFrame(announceFrame);
     announceFrame = window.requestAnimationFrame(() => {
-      dom.gameStatus.textContent = message;
+      dom.gameStatus.textContent = pendingQuestMessage ? `${message} ${pendingQuestMessage}` : message;
+      pendingQuestMessage = '';
       announceFrame = null;
     });
   }
@@ -403,7 +411,14 @@
   }
 
   function persistState() {
-    setStorageItem(STORAGE.state, JSON.stringify(state));
+    renderSaveStatus(setStorageItem(STORAGE.state, JSON.stringify(state)));
+  }
+
+  function renderSaveStatus(saveSucceeded) {
+    if (!dom.saveStatus) return;
+    const source = restoredRun ? 'Saved board loaded from this browser.' : 'Fresh board.';
+    const message = saveSucceeded ? source : `${source} This browser could not save your latest progress.`;
+    if (dom.saveStatus.textContent !== message) dom.saveStatus.textContent = message;
   }
 
   function loadState() {
@@ -416,6 +431,7 @@
       if (!['classic', 'daily', 'blitz'].includes(parsed.mode)) parsed.mode = 'classic';
       parsed.version = VERSION;
       parsed.best = getBest(parsed.mode);
+      parsed.mergedIndices = Array.isArray(parsed.mergedIndices) ? parsed.mergedIndices : [];
       parsed.previous = normalizeSnapshot(parsed.previous, parsed.mode);
       if (parsed.mode === 'blitz') {
         const fallbackTime = Number.isFinite(parsed.timeLeft) ? parsed.timeLeft : 90;
@@ -470,6 +486,15 @@
     }
 
     return false;
+  }
+
+  function finishExpiredBlitz() {
+    if (!syncBlitzClock(true)) return false;
+    window.clearInterval(timerId);
+    timerId = null;
+    persistState();
+    render();
+    return true;
   }
 
   function spawnTile() {
@@ -588,11 +613,13 @@
   }
 
   function performMove(direction) {
+    if (finishExpiredBlitz()) return;
     if (state.over) {
       toast('This board is over. Start a new game or undo the last move.');
       announce('This board is over. Start a new game or undo the last move.');
       return;
     }
+    if (waitingOnWin()) return;
 
     const result = simulateMove(state.board, direction);
     if (!result.moved) {
@@ -621,25 +648,25 @@
     else playSound('move');
 
     unlockAchievements();
-    maybeCelebrateQuest();
+    const questMessage = maybeCelebrateQuest();
 
     const highest = maxTile(state.board);
+    let message = `${DIRECTION_LABELS[direction]}. Score ${formatNumber(state.score)}. ${emptyCount(state.board)} empty cells left.`;
     if (highest >= 2048 && !state.won) {
       state.won = true;
       state.continued = false;
       playSound('win');
       confetti();
-      announce('You reached the 2048 tile. You can keep going or start a new challenge.');
+      message = 'You reached the 2048 tile. Choose Keep playing to resume or start a new game.';
     }
 
     if (!hasMoves(state.board)) {
       state.over = true;
       playSound('gameover');
-      announce(`Game over. Final score ${formatNumber(state.score)} with a highest tile of ${highest}.`);
-    } else if (!(highest >= 2048 && !state.continued)) {
-      announce(`${DIRECTION_LABELS[direction]}. Score ${formatNumber(state.score)}. ${emptyCount(state.board)} empty cells left.`);
+      message = `Game over. Final score ${formatNumber(state.score)} with a highest tile of ${highest}.`;
     }
 
+    announce(message, questMessage);
     persistState();
     render();
   }
@@ -650,17 +677,24 @@
       announce('No move to undo yet.');
       return;
     }
-    restoreSnapshot(state.previous);
+    // The board snapshot can be older than the current Blitz clock.
+    const previous = state.mode === 'blitz'
+      ? { ...state.previous, timeLeft: state.timeLeft, timerEndsAt: state.timerEndsAt }
+      : state.previous;
+    restoreSnapshot(previous);
     playSound('move');
-    toast('Last move undone.');
-    announce(`Last move undone. Score ${formatNumber(state.score)}.`);
+    const message = `Last move undone.${blitzTimeIsUp() ? ' Blitz time is up.' : ''}`;
+    toast(message);
+    announce(`${message} Score ${formatNumber(state.score)}.`);
     persistState();
     render();
     resetTimer();
+    if (dom.resultOverlay.hidden) dom.board.focus({ preventScroll: true });
+    else focusResult();
   }
 
   function shuffleBoard() {
-    if (state.over) return;
+    if (finishExpiredBlitz() || state.over || waitingOnWin()) return;
     if (state.shuffleLeft <= 0) {
       toast('Frosting shuffle is already used for this run.');
       announce('Frosting shuffle is already used for this run.');
@@ -702,6 +736,7 @@
   }
 
   function showHint() {
+    if (finishExpiredBlitz()) return;
     if (state.over) {
       toast('No hint available after game over.');
       announce('No hint is available after game over.');
@@ -726,13 +761,15 @@
     const best = ranked[0];
     const empty = emptyCount(best.result.board);
     const mergeText = best.result.merges === 1 ? '1 merge' : `${best.result.merges} merges`;
-    const message = `Hint: try ${DIRECTION_LABELS[best.direction]}. It leaves ${empty} empty cells and creates ${mergeText}.`;
+    const resume = waitingOnWin() ? 'Choose Keep playing to resume. ' : '';
+    const message = `${resume}Hint: try ${DIRECTION_LABELS[best.direction]}. It leaves ${empty} empty cells and creates ${mergeText}.`;
     toast(message);
     announce(message);
   }
 
   function startNewGame(mode = state?.mode || 'classic') {
     const theme = state?.theme || getStorageItem(STORAGE.theme) || 'cupcakes';
+    restoredRun = false;
     createState(mode, THEMES[theme] ? theme : 'cupcakes');
     const message = mode === 'daily'
       ? `Daily Challenge loaded for ${state.dailyDate} UTC.`
@@ -741,6 +778,7 @@
     announce(message);
     render();
     resetTimer();
+    dom.board.focus();
   }
 
   function modeLabel(mode) {
@@ -780,11 +818,13 @@
     if (state.mode === 'blitz') dom.timer.textContent = String(state.timeLeft ?? 90);
 
     dom.modeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === state.mode);
+      const active = btn.dataset.mode === state.mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
     dom.themeSelect.value = state.theme;
     dom.undoMove.disabled = !state.previous;
-    dom.shuffleBoard.disabled = state.shuffleLeft <= 0 || state.over;
+    dom.shuffleBoard.disabled = state.shuffleLeft <= 0 || state.over || waitingOnWin();
     dom.shuffleBoard.textContent = state.shuffleLeft > 0 ? 'Frosting shuffle' : 'Shuffle used';
     dom.soundToggle.textContent = soundOn ? 'Sound on' : 'Sound off';
     dom.soundToggle.setAttribute('aria-pressed', String(soundOn));
@@ -798,14 +838,18 @@
 
   function renderBoard() {
     const highest = maxTile(state.board);
-    dom.board.textContent = '';
-    const fragment = document.createDocumentFragment();
+    const rows = Array.from({ length: GRID }, (_, index) => {
+      const row = document.createElement('div');
+      row.className = 'board-row';
+      row.setAttribute('role', 'row');
+      row.setAttribute('aria-rowindex', String(index + 1));
+      return row;
+    });
 
     state.board.forEach((value, index) => {
       const tile = document.createElement('div');
       tile.className = 'tile';
       tile.setAttribute('role', 'gridcell');
-      tile.setAttribute('aria-rowindex', String(Math.floor(index / GRID) + 1));
       tile.setAttribute('aria-colindex', String(index % GRID + 1));
 
       if (value === 0) {
@@ -826,9 +870,9 @@
         if (value === highest && highest >= 128) tile.title = 'Current highest tile';
       }
 
-      fragment.appendChild(tile);
+      rows[Math.floor(index / GRID)].appendChild(tile);
     });
-    dom.board.appendChild(fragment);
+    dom.board.replaceChildren(...rows);
     lastMoveDirection = null;
     lastShuffleMotion = false;
   }
@@ -866,21 +910,48 @@
     return inner;
   }
 
-  function renderOverlay() {
-    const shouldShowWin = state.won && !state.continued;
-    const shouldShowOver = state.over;
-    dom.resultOverlay.hidden = !(shouldShowWin || shouldShowOver);
+  function waitingOnWin() {
+    return state.won && !state.continued;
+  }
 
-    if (shouldShowOver) {
+  function blitzTimeIsUp() {
+    return state.mode === 'blitz' && state.timeLeft <= 0;
+  }
+
+  function focusResult() {
+    const action = [dom.overlayContinue, dom.overlayUndo, dom.overlayNew].find((button) => button && !button.hidden);
+    action.focus({ preventScroll: true });
+  }
+
+  function renderOverlay() {
+    const activeElement = document.activeElement;
+    const showWin = waitingOnWin() && !state.over;
+    dom.resultOverlay.hidden = !(showWin || state.over);
+    dom.board.tabIndex = dom.resultOverlay.hidden ? 0 : -1;
+    dom.overlayContinue.hidden = !showWin;
+    if (dom.overlayUndo) dom.overlayUndo.hidden = !(state.over && state.previous);
+
+    if (state.over) {
+      const timeUp = blitzTimeIsUp();
+      const moves = state.moves === 1 ? '1 move' : `${state.moves} moves`;
+      const summary = `You made ${moves} and reached ${maxTile(state.board)}.`;
+      const recovery = !state.previous ? 'Start a new game to play again.' : timeUp
+        ? 'Undo restores the previous board. Start a new game for more time.'
+        : 'Undo the last move or start a new game.';
       dom.overlayKicker.textContent = 'Game over';
       dom.overlayTitle.textContent = `Score ${formatNumber(state.score)}`;
-      dom.overlayText.textContent = `You made ${state.moves} moves and reached ${maxTile(state.board)}. Try a new board or undo the last move.`;
-      dom.overlayContinue.hidden = true;
-    } else if (shouldShowWin) {
+      dom.overlayText.textContent = `${timeUp ? 'Blitz time is up. ' : ''}${summary} ${recovery}`;
+    } else if (showWin) {
       dom.overlayKicker.textContent = 'Ultimate tile baked';
       dom.overlayTitle.textContent = 'You reached 2048!';
-      dom.overlayText.textContent = 'Keep going for a super tile, or start a fresh challenge.';
-      dom.overlayContinue.hidden = false;
+      const timerNote = state.mode === 'blitz' ? ' The Blitz timer keeps running.' : '';
+      dom.overlayText.textContent = `Choose Keep playing to resume and aim for a super tile.${timerNote}`;
+    }
+
+    if (!dom.resultOverlay.hidden && (activeElement === dom.board
+      || (activeElement === dom.overlayContinue && dom.overlayContinue.hidden)
+      || (activeElement === dom.overlayUndo && dom.overlayUndo?.hidden))) {
+      focusResult();
     }
   }
 
@@ -907,8 +978,8 @@
       setStorageItem(key, 'done');
       const message = `Quest complete: ${quest.title}!`;
       toast(message);
-      announce(message);
       confetti(['🧁', '✨', '🍓', '🏆']);
+      return message;
     }
   }
 
@@ -1072,16 +1143,16 @@
     if (state.mode === 'blitz' && !state.over) {
       timerId = window.setInterval(() => {
         if (state.mode !== 'blitz' || state.over) return;
-        syncBlitzClock(true);
+        if (finishExpiredBlitz()) return;
+        dom.timer.textContent = String(state.timeLeft);
         persistState();
-        render();
       }, 500);
     }
   }
 
   function handleKeydown(event) {
-    const tag = event.target?.tagName?.toLowerCase();
-    if (['input', 'select', 'textarea', 'button'].includes(tag)) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (dom.restartDialog?.open) return;
     const keyMap = {
       ArrowUp: 'up',
       ArrowRight: 'right',
@@ -1105,11 +1176,12 @@
   function setupPointerControls() {
     let start = null;
     dom.board.addEventListener('pointerdown', (event) => {
+      if (start || event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)) return;
       start = { x: event.clientX, y: event.clientY, id: event.pointerId };
       dom.board.setPointerCapture?.(event.pointerId);
     });
     dom.board.addEventListener('pointerup', (event) => {
-      if (!start) return;
+      if (!start || start.id !== event.pointerId) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       start = null;
@@ -1119,16 +1191,60 @@
       if (absX > absY) performMove(dx > 0 ? 'right' : 'left');
       else performMove(dy > 0 ? 'down' : 'up');
     });
-    dom.board.addEventListener('pointercancel', () => { start = null; });
+    function cancelSwipe(event) {
+      if (start?.id === event.pointerId) start = null;
+    }
+    dom.board.addEventListener('pointercancel', cancelSwipe);
+    dom.board.addEventListener('lostpointercapture', cancelSwipe);
   }
 
   function setupEvents() {
-    document.addEventListener('keydown', handleKeydown);
+    dom.board.addEventListener('keydown', handleKeydown);
+    dom.board.addEventListener('focus', () => {
+      if (!dom.resultOverlay.hidden) focusResult();
+    });
     setupPointerControls();
 
-    dom.modeButtons.forEach((button) => {
-      button.addEventListener('click', () => startNewGame(button.dataset.mode));
+    let pendingRestart = null;
+
+    function requestNewGame(event) {
+      if (pendingRestart) return;
+      const trigger = event.currentTarget;
+      const mode = trigger.dataset.mode || state.mode;
+      if (state.over || state.moves === 0) {
+        startNewGame(mode);
+        return;
+      }
+      const timerNote = state.mode === 'blitz' ? ' The Blitz timer keeps running.' : '';
+      const description = `Starting a new game will replace your current board.${timerNote}`;
+      if (dom.restartDialog?.showModal) {
+        if (dom.restartDescription) dom.restartDescription.textContent = description;
+        dom.restartDialog.returnValue = '';
+        try {
+          dom.restartDialog.showModal();
+          if (dom.restartDialog.open) {
+            pendingRestart = { trigger, mode };
+            return;
+          }
+        } catch (_) {
+          // Use browser confirmation if the dialog could not open.
+        }
+      }
+      if (window.confirm(`Start a new game? ${description}`)) startNewGame(mode);
+      else trigger.focus();
+    }
+
+    dom.restartDialog?.addEventListener('close', () => {
+      if (!pendingRestart) return;
+      const { trigger, mode } = pendingRestart;
+      pendingRestart = null;
+      const { returnValue } = dom.restartDialog;
+      if (returnValue === 'restart') startNewGame(mode);
+      else if (returnValue === 'cancel' && dom.resultOverlay.hidden) dom.board.focus();
+      else trigger.focus();
     });
+
+    dom.modeButtons.forEach((button) => button.addEventListener('click', requestNewGame));
 
     dom.themeSelect.addEventListener('change', () => {
       state.theme = dom.themeSelect.value;
@@ -1140,12 +1256,15 @@
       render();
     });
 
-    dom.newGame.addEventListener('click', () => startNewGame(state.mode));
-    dom.overlayNew.addEventListener('click', () => startNewGame(state.mode));
+    dom.newGame.addEventListener('click', requestNewGame);
+    dom.overlayNew.addEventListener('click', requestNewGame);
+    dom.overlayUndo?.addEventListener('click', undo);
     dom.overlayContinue.addEventListener('click', () => {
+      if (finishExpiredBlitz()) return;
       state.continued = true;
       persistState();
       render();
+      dom.board.focus({ preventScroll: true });
       toast('Keep going. Super tiles are possible.');
       announce('Keep going. Super tiles are possible.');
     });
@@ -1188,7 +1307,7 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || state.mode !== 'blitz') return;
-      syncBlitzClock(true);
+      if (finishExpiredBlitz()) return;
       persistState();
       render();
       resetTimer();
@@ -1227,7 +1346,9 @@
 
   function init() {
     const saved = loadState();
+    restoredRun = Boolean(saved);
     state = saved || createState('classic', getStorageItem(STORAGE.theme) || 'cupcakes');
+    if (saved) renderSaveStatus(true);
     state.best = getBest(state.mode);
     if (!state.questId) state.questId = getQuestForDate(state.dailyDate || todayKeyUtc()).id;
     syncBlitzClock(false);

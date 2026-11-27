@@ -11,6 +11,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+/assets/cupcakes-v13/*
+  ! Cache-Control
+  Cache-Control: no-store
+
 /service-worker.js
   Cache-Control: public, max-age=0, must-revalidate
 
