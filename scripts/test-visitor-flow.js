@@ -339,6 +339,8 @@ test('the first touch on the board can swipe while another touch is held outside
 const release7 = '8834106';
 const release11 = 'd594bdd';
 const release12 = 'babeb250';
+const release13 = 'cf56571';
+const candidateCache = '2048cupcakes-static-v13-alias-safe';
 const origin = 'https://2048cupcakes.app';
 const shellPages = ['/', '/index.html', '/how-to-play/', '/strategy/', '/cupcake-tiles/', '/unblocked/', '/privacy/', '/terms/'];
 const legacyPaths = ['/app.js', '/styles.css'];
@@ -378,6 +380,15 @@ function browserCache() {
       return new Response(null, { status: 404 });
     }
   }
+  const snapshot = async (response) => ({
+    body: await response.arrayBuffer(),
+    status: response.status,
+    headers: [...response.headers]
+  });
+  const readSnapshot = async (stored) => {
+    const value = await stored;
+    return value && new Response(value.body, { status: value.status, headers: value.headers });
+  };
   const caches = {
     async keys() { return [...storage.keys()]; },
     async delete(name) { return storage.delete(name); },
@@ -390,18 +401,22 @@ function browserCache() {
           const responses = await Promise.all(items.map(async (request) => {
             const response = await fetch(request);
             if (!response.ok) throw new TypeError(`Cache install failed for ${url(request)}`);
-            return [url(request), response];
+            return [url(request), await snapshot(response)];
           }));
           for (const [key, response] of responses) entries.set(key, response);
         },
-        async put(request, response) { entries.set(url(request), response); },
-        async match(request) { return entries.get(url(request))?.clone(); }
+        async put(request, response) {
+          const pending = snapshot(response);
+          entries.set(url(request), pending);
+          await pending;
+        },
+        async match(request) { return readSnapshot(entries.get(url(request))); }
       };
     },
     async match(request) {
       for (const entries of storage.values()) {
         const response = entries.get(url(request));
-        if (response) return response.clone();
+        if (response) return readSnapshot(response);
       }
     }
   };
@@ -429,17 +444,21 @@ function browserCache() {
     await dispatch('install');
     if (waiting) await dispatch('activate');
   }
-  async function read(path, mode = 'same-origin') {
-    const request = { url: url(path), method: 'GET', mode };
+  async function fetchThroughWorker(path, { method = 'GET', mode = 'same-origin' } = {}) {
+    const request = { url: url(path), method, mode };
     let response;
     controller.handlers.get('fetch')({ request, respondWith: (promise) => { response = promise; } });
-    const result = await response;
+    return response;
+  }
+  async function read(path, mode = 'same-origin') {
+    const result = await fetchThroughWorker(path, { mode });
     assert.ok(result?.ok, `Expected ${path} from the active worker`);
     return Buffer.from(await result.arrayBuffer());
   }
   return {
-    caches, requests, update, read, openedCaches,
+    caches, requests, update, read, fetchThroughWorker, openedCaches,
     goOffline() { offline = true; },
+    clearHttpCache() { http.clear(); },
     prime(path, revision) { http.set(url(path), assetResponse(path, releaseFile(revision, path))); },
     edgeResponse(path, response) { edge.set(url(path), response); }
   };
@@ -454,7 +473,8 @@ const predecessorGraphs = [
   ['v7', release7, release7],
   ['v11 with stale JS/CSS', release11, release7],
   ['v11 with current JS/CSS', release11, release11],
-  ['v12 with its earlier fingerprinted URLs', release12, release7]
+  ['v12 with its earlier fingerprinted URLs', release12, release7],
+  ['the original v13 candidate', release13, release11]
 ];
 
 for (const [name, revision, aliases] of predecessorGraphs) {
@@ -488,7 +508,7 @@ for (const [name, revision, aliases] of predecessorGraphs) {
     assert.equal(hash(await browser.read(style)), hash(releaseFile(release11, '/styles.css')), 'offline CSS digest');
     assert.equal(script, `/assets/cupcakes-v13/app.${hash(newScript).slice(0, 12)}.js`);
     assert.equal(style, `/assets/cupcakes-v13/styles.${hash(releaseFile(release11, '/styles.css')).slice(0, 12)}.css`);
-    assert.deepEqual(await browser.caches.keys(), ['another-app', '2048cupcakes-static-v13']);
+    assert.deepEqual(await browser.caches.keys(), ['another-app', candidateCache]);
     assert.ok(browser.requests.length > 0 && browser.requests.every((request) => request.cache === 'reload'));
     assert.deepEqual(gameAssets((await browser.read('/missing-offline', 'navigate')).toString()), { script, style });
 
@@ -520,6 +540,95 @@ for (const [name, revision, aliases] of predecessorGraphs) {
   });
 }
 
+test('a v12 tab refetches its assets offline after a clean v13 install with both v12 edge URLs poisoned', async () => {
+  const browser = browserCache();
+  await browser.update(release12);
+  const shell = (await browser.read('/', 'navigate')).toString();
+  const { script, style } = gameAssets(shell);
+  const oldTab = mount({ markup: shell, script: (await browser.read(script)).toString(),
+    saved: { ...active, mergedIndices: [] } });
+  for (const path of [script, style]) {
+    browser.edgeResponse(path, new Response(releaseFile(release11, '/'), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable' }
+    }));
+  }
+  browser.requests.length = 0;
+  await browser.update();
+  const fetched = browser.requests.map(({ key }) => new URL(key).pathname);
+  const fresh = gameAssets(releaseFile(undefined, '/').toString());
+  assert.ok(fetched.includes(fresh.script) && fetched.includes(fresh.style));
+  assert.ok(!fetched.includes(script) && !fetched.includes(style));
+
+  browser.goOffline();
+  assert.deepEqual(gameAssets((await browser.read('/', 'navigate')).toString()), fresh);
+  for (const path of [script, style]) {
+    const response = await browser.fetchThroughWorker(path);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('Content-Type'), path === script ? /javascript/ : /^text\/css/);
+    assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), releaseFile(release12, path));
+  }
+  swipe(oldTab, 90, 20);
+  assert.equal(oldTab.current().moves, 2);
+});
+
+test('the v12 compatibility mapping handles only exact same-origin GETs', async () => {
+  const browser = browserCache();
+  await browser.update();
+  const { script, style } = gameAssets(releaseFile(release12, '/').toString());
+  const cache = await browser.caches.open(candidateCache);
+  browser.requests.length = 0;
+  for (const path of [script, style]) {
+    const exact = await browser.fetchThroughWorker(path, { mode: 'navigate' });
+    assert.equal(exact.status, 200);
+    assert.equal(await browser.fetchThroughWorker(path, { method: 'POST' }), undefined);
+    assert.equal(await browser.fetchThroughWorker('https://www.2048cupcakes.app' + path), undefined);
+    assert.equal((await browser.fetchThroughWorker('/nested' + path)).status, 404);
+    for (const query of ['?', '?mode=other']) {
+      const queryPath = path + query;
+      browser.edgeResponse(queryPath, new Response(releaseFile(release11, '/'), {
+        headers: { 'Content-Type': 'text/html' }
+      }));
+      const response = await browser.fetchThroughWorker(queryPath);
+      assert.equal(response.type, 'error');
+      assert.equal(await cache.match(queryPath), undefined);
+    }
+  }
+  assert.deepEqual(browser.requests.map(({ key }) => key), [
+    origin + '/nested' + script, origin + script + '?', origin + script + '?mode=other',
+    origin + '/nested' + style, origin + style + '?', origin + style + '?mode=other'
+  ]);
+});
+
+test('a v12 request with an empty current cache rejects wrong source MIME and bytes', async () => {
+  const browser = browserCache();
+  await browser.update();
+  await browser.caches.delete(candidateCache);
+  browser.clearHttpCache();
+  const prior = gameAssets(releaseFile(release12, '/').toString());
+  const current = gameAssets(releaseFile(undefined, '/').toString());
+  browser.requests.length = 0;
+  for (const name of ['script', 'style']) {
+    const path = current[name];
+    const goodBytes = releaseFile(undefined, path);
+    const wrongMime = new Response(goodBytes, { headers: { 'Content-Type': 'text/html' } });
+    const wrongBytes = assetResponse(path, 'wrong content');
+    for (const wrong of [wrongMime, wrongBytes]) {
+      browser.edgeResponse(path, wrong);
+      assert.equal((await browser.fetchThroughWorker(prior[name])).type, 'error');
+      const cache = await browser.caches.open(candidateCache);
+      assert.equal(await cache.match(path), undefined);
+    }
+    browser.edgeResponse(path, assetResponse(path, goodBytes));
+    assert.deepEqual(await browser.read(prior[name]), goodBytes);
+    assert.deepEqual(await browser.read(path), goodBytes);
+  }
+  assert.deepEqual(browser.requests.map(({ key }) => key), [
+    origin + current.script, origin + current.script, origin + current.script,
+    origin + current.style, origin + current.style, origin + current.style
+  ]);
+});
+
 function swipe(game, startX, endX) {
   const board = game.byId('board');
   const pointer = { pointerId: 1, pointerType: 'touch', button: 0, clientY: 20 };
@@ -527,7 +636,7 @@ function swipe(game, startX, endX) {
   board.fire('pointerup', { ...pointer, clientX: endX });
 }
 
-for (const [name, revision, aliases] of predecessorGraphs.slice(0, 3)) {
+for (const [name, revision, aliases] of predecessorGraphs) {
   for (const asset of ['script', 'style']) {
     for (const mistake of ['HTML fallback', 'wrong MIME only', 'wrong bytes only']) {
       test(`a v13 install rejects ${asset} ${mistake} and keeps ${name} working offline`, async () => {
@@ -544,11 +653,11 @@ for (const [name, revision, aliases] of predecessorGraphs.slice(0, 3)) {
         });
         browser.edgeResponse(target, response);
         await assert.rejects(browser.update(), { message: `Invalid precache asset: ${target}` });
-        assert.equal(browser.openedCaches.has('2048cupcakes-static-v13'), false);
+        assert.equal(browser.openedCaches.has(candidateCache), false);
         assert.deepEqual(await browser.caches.keys(), cacheNames);
         browser.goOffline();
         assert.deepEqual(await browser.read('/', 'navigate'), oldShell);
-        for (const path of Object.values(oldAssets)) assert.deepEqual(await browser.read(path), releaseFile(aliases, path));
+        for (const path of Object.values(oldAssets)) assert.deepEqual(await browser.read(path), releaseFile(legacyPaths.includes(path) ? aliases : revision, path));
         const tab = mount({ markup: oldShell.toString(), script: (await browser.read(oldAssets.script)).toString(),
           saved: { ...active, mergedIndices: [] } });
         swipe(tab, 90, 20);
@@ -567,7 +676,7 @@ test('a v13 runtime cache miss never serves or stores an invalid game asset', as
     const next = path + '?missing-from-cache';
     browser.edgeResponse(next, new Response('<!doctype html><title>Fallback</title>', { headers: { 'Content-Type': 'text/html' } }));
     await assert.rejects(browser.read(next), /from the active worker/);
-    const cache = await browser.caches.open('2048cupcakes-static-v13');
+    const cache = await browser.caches.open(candidateCache);
     assert.equal(await cache.match(next), undefined);
     assert.deepEqual(await browser.read(path), releaseFile(undefined, path));
   }

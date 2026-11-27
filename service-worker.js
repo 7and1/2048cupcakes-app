@@ -1,9 +1,11 @@
 const CACHE_PREFIX = '2048cupcakes-static-';
-const CACHE_NAME = `${CACHE_PREFIX}v13`;
+const CACHE_NAME = `${CACHE_PREFIX}v13-alias-safe`;
 const GAME_APP = '/assets/cupcakes-v13/app.66723807418a.js';
 const GAME_STYLES = '/assets/cupcakes-v13/styles.46913ee75dcc.css';
-const PRIOR_APP = '/assets/app.66723807418a.js';
-const PRIOR_STYLES = '/assets/styles.46913ee75dcc.css';
+const V12_ASSET_ALIASES = new Map([
+  ['/assets/app.66723807418a.js', GAME_APP],
+  ['/assets/styles.46913ee75dcc.css', GAME_STYLES]
+]);
 const APP_CHECK = {
   types: ['text/javascript', 'application/javascript'],
   sha256: [
@@ -19,16 +21,14 @@ const STYLES_CHECK = {
   ]
 };
 const GAME_ASSET_CHECKS = new Map([
-  [GAME_APP, APP_CHECK], [PRIOR_APP, APP_CHECK], ['/app.js', APP_CHECK],
-  [GAME_STYLES, STYLES_CHECK], [PRIOR_STYLES, STYLES_CHECK], ['/styles.css', STYLES_CHECK]
+  [GAME_APP, APP_CHECK], ['/app.js', APP_CHECK],
+  [GAME_STYLES, STYLES_CHECK], ['/styles.css', STYLES_CHECK]
 ]);
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   GAME_STYLES,
   GAME_APP,
-  PRIOR_STYLES,
-  PRIOR_APP,
   // Preserve the published unversioned URLs for archived pages.
   '/styles.css',
   '/app.js',
@@ -77,7 +77,8 @@ async function matchesGameAsset(response, check) {
 
 async function putInCache(request, response) {
   if (!response || !response.ok || !isSameOrigin(request)) return response;
-  const check = GAME_ASSET_CHECKS.get(new URL(request.url).pathname);
+  const { pathname } = new URL(request.url);
+  const check = GAME_ASSET_CHECKS.get(V12_ASSET_ALIASES.get(pathname) || pathname);
   if (check && !(await matchesGameAsset(response, check))) return Response.error();
   const cache = await caches.open(CACHE_NAME);
   cache.put(request, response.clone());
@@ -89,6 +90,16 @@ async function cacheFirst(request) {
   const cached = await cache.match(request);
   if (cached) return cached;
   return putInCache(request, await fetch(request));
+}
+
+async function serveV12Asset(path) {
+  const response = await cacheFirst(new Request(path));
+  if (!response.ok) return Response.error();
+  // Keep the old response URL so any relative references still resolve from the old path.
+  return new Response(response.body, { headers: {
+    'Content-Type': response.headers.get('content-type'),
+    'X-Content-Type-Options': 'nosniff'
+  } });
 }
 
 async function networkFirst(request) {
@@ -139,6 +150,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   if (!isSameOrigin(event.request)) return;
+
+  const url = new URL(event.request.url);
+  const v12Asset = url.href === url.origin + url.pathname && V12_ASSET_ALIASES.get(url.pathname);
+  if (v12Asset) {
+    event.respondWith(serveV12Asset(v12Asset));
+    return;
+  }
 
   if (event.request.mode === 'navigate') {
     event.respondWith(networkFirst(event.request));
