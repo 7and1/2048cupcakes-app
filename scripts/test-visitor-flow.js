@@ -340,7 +340,12 @@ const release7 = '8834106';
 const release11 = 'd594bdd';
 const release12 = 'babeb250';
 const release13 = 'cf56571';
-const candidateCache = '2048cupcakes-static-v13-alias-safe';
+const release13Alias = 'a90c4b4';
+const candidateCache = '2048cupcakes-static-v13-stable-entry';
+const currentAssets = {
+  script: '/assets/cupcakes-v13/app.66723807418a.js',
+  style: '/assets/cupcakes-v13/styles.46913ee75dcc.css'
+};
 const origin = 'https://2048cupcakes.app';
 const shellPages = ['/', '/index.html', '/how-to-play/', '/strategy/', '/cupcake-tiles/', '/unblocked/', '/privacy/', '/terms/'];
 const legacyPaths = ['/app.js', '/styles.css'];
@@ -474,7 +479,8 @@ const predecessorGraphs = [
   ['v11 with stale JS/CSS', release11, release7],
   ['v11 with current JS/CSS', release11, release11],
   ['v12 with its earlier fingerprinted URLs', release12, release7],
-  ['the original v13 candidate', release13, release11]
+  ['the original v13 candidate', release13, release11],
+  ['the v13 alias-safe candidate', release13Alias, release11]
 ];
 
 for (const [name, revision, aliases] of predecessorGraphs) {
@@ -506,14 +512,21 @@ for (const [name, revision, aliases] of predecessorGraphs) {
     const newScript = await browser.read(script);
     assert.equal(hash(newScript), hash(releaseFile(release11, '/app.js')), 'offline JS digest');
     assert.equal(hash(await browser.read(style)), hash(releaseFile(release11, '/styles.css')), 'offline CSS digest');
-    assert.equal(script, `/assets/cupcakes-v13/app.${hash(newScript).slice(0, 12)}.js`);
-    assert.equal(style, `/assets/cupcakes-v13/styles.${hash(releaseFile(release11, '/styles.css')).slice(0, 12)}.css`);
+    assert.equal(script, '/app.js');
+    assert.equal(style, '/styles.css');
+    const cache = await browser.caches.open(candidateCache);
+    assert.deepEqual(await browser.read(currentAssets.script), newScript);
+    assert.deepEqual(await browser.read(currentAssets.style), releaseFile(release11, style));
+    assert.equal(await cache.match(script), undefined);
+    assert.equal(await cache.match(style), undefined);
     assert.deepEqual(await browser.caches.keys(), ['another-app', candidateCache]);
     assert.ok(browser.requests.length > 0 && browser.requests.every((request) => request.cache === 'reload'));
     assert.deepEqual(gameAssets((await browser.read('/missing-offline', 'navigate')).toString()), { script, style });
 
     for (const path of shellPages) {
-      const assets = gameAssets((await browser.read(path, 'navigate')).toString());
+      const body = await browser.read(path, 'navigate');
+      assert.deepEqual(body, releaseFile(release11, path), path);
+      const assets = gameAssets(body.toString());
       assert.equal(assets.style, style, path);
       assert.equal(assets.script, ['/', '/index.html', '/unblocked/'].includes(path) ? script : undefined, path);
     }
@@ -540,14 +553,18 @@ for (const [name, revision, aliases] of predecessorGraphs) {
   });
 }
 
-test('a v12 tab refetches its assets offline after a clean v13 install with both v12 edge URLs poisoned', async () => {
+test('a v12 tab refetches exact assets offline after an upgrade with all four alias edge URLs poisoned', async () => {
   const browser = browserCache();
   await browser.update(release12);
   const shell = (await browser.read('/', 'navigate')).toString();
   const { script, style } = gameAssets(shell);
-  const oldTab = mount({ markup: shell, script: (await browser.read(script)).toString(),
+  const oldScript = await browser.read(script);
+  const oldStyle = await browser.read(style);
+  assert.deepEqual(oldScript, releaseFile(release12, script));
+  assert.deepEqual(oldStyle, releaseFile(release12, style));
+  const oldTab = mount({ markup: shell, script: oldScript.toString(),
     saved: { ...active, mergedIndices: [] } });
-  for (const path of [script, style]) {
+  for (const path of [script, style, ...legacyPaths]) {
     browser.edgeResponse(path, new Response(releaseFile(release11, '/'), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable' }
     }));
@@ -555,30 +572,30 @@ test('a v12 tab refetches its assets offline after a clean v13 install with both
   browser.requests.length = 0;
   await browser.update();
   const fetched = browser.requests.map(({ key }) => new URL(key).pathname);
-  const fresh = gameAssets(releaseFile(undefined, '/').toString());
-  assert.ok(fetched.includes(fresh.script) && fetched.includes(fresh.style));
-  assert.ok(!fetched.includes(script) && !fetched.includes(style));
+  assert.ok(fetched.includes(currentAssets.script) && fetched.includes(currentAssets.style));
+  for (const path of [script, style, ...legacyPaths]) assert.ok(!fetched.includes(path), path);
 
   browser.goOffline();
-  assert.deepEqual(gameAssets((await browser.read('/', 'navigate')).toString()), fresh);
-  for (const path of [script, style]) {
+  assert.deepEqual(await browser.read('/', 'navigate'), releaseFile(release11, '/'));
+  for (const path of [script, style, ...legacyPaths]) {
     const response = await browser.fetchThroughWorker(path);
     assert.equal(response.status, 200);
-    assert.match(response.headers.get('Content-Type'), path === script ? /javascript/ : /^text\/css/);
+    assert.match(response.headers.get('Content-Type'), path.endsWith('.js') ? /javascript/ : /^text\/css/);
     assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), releaseFile(release12, path));
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), releaseFile(legacyPaths.includes(path) ? release11 : release12, path));
   }
   swipe(oldTab, 90, 20);
   assert.equal(oldTab.current().moves, 2);
 });
 
-test('the v12 compatibility mapping handles only exact same-origin GETs', async () => {
+test('the game alias mapping handles only exact same-origin GETs', async () => {
   const browser = browserCache();
   await browser.update();
   const { script, style } = gameAssets(releaseFile(release12, '/').toString());
   const cache = await browser.caches.open(candidateCache);
   browser.requests.length = 0;
-  for (const path of [script, style]) {
+  const paths = [script, style, ...legacyPaths];
+  for (const path of paths) {
     const exact = await browser.fetchThroughWorker(path, { mode: 'navigate' });
     assert.equal(exact.status, 200);
     assert.equal(await browser.fetchThroughWorker(path, { method: 'POST' }), undefined);
@@ -594,10 +611,9 @@ test('the v12 compatibility mapping handles only exact same-origin GETs', async 
       assert.equal(await cache.match(queryPath), undefined);
     }
   }
-  assert.deepEqual(browser.requests.map(({ key }) => key), [
-    origin + '/nested' + script, origin + script + '?', origin + script + '?mode=other',
-    origin + '/nested' + style, origin + style + '?', origin + style + '?mode=other'
-  ]);
+  assert.deepEqual(browser.requests.map(({ key }) => key), paths.flatMap((path) => [
+    origin + '/nested' + path, origin + path + '?', origin + path + '?mode=other'
+  ]));
 });
 
 test('a v12 request with an empty current cache rejects wrong source MIME and bytes', async () => {
@@ -606,7 +622,7 @@ test('a v12 request with an empty current cache rejects wrong source MIME and by
   await browser.caches.delete(candidateCache);
   browser.clearHttpCache();
   const prior = gameAssets(releaseFile(release12, '/').toString());
-  const current = gameAssets(releaseFile(undefined, '/').toString());
+  const current = currentAssets;
   browser.requests.length = 0;
   for (const name of ['script', 'style']) {
     const path = current[name];
@@ -646,7 +662,7 @@ for (const [name, revision, aliases] of predecessorGraphs) {
         const cacheNames = await browser.caches.keys();
         const oldShell = await browser.read('/', 'navigate');
         const oldAssets = gameAssets(oldShell.toString());
-        const target = gameAssets(releaseFile(undefined, '/').toString())[asset];
+        const target = currentAssets[asset];
         const body = mistake === 'wrong MIME only' ? releaseFile(undefined, target) : releaseFile(release11, '/');
         const response = mistake === 'wrong bytes only' ? assetResponse(target, body) : new Response(body, {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable' }
@@ -671,7 +687,7 @@ test('a v13 runtime cache miss never serves or stores an invalid game asset', as
   const browser = browserCache();
   await browser.update(release11);
   await browser.update();
-  const { script, style } = gameAssets(releaseFile(undefined, '/').toString());
+  const { script, style } = currentAssets;
   for (const path of [script, style]) {
     const next = path + '?missing-from-cache';
     browser.edgeResponse(next, new Response('<!doctype html><title>Fallback</title>', { headers: { 'Content-Type': 'text/html' } }));
@@ -687,4 +703,52 @@ test('archived v7 HTML initializes with the currently published unversioned scri
     saved: { ...active, mergedIndices: [] } });
   assert.equal(game.byId('board').fire('keydown', { key: 'ArrowLeft' }).defaultPrevented, true);
   assert.deepEqual(game.current().board.filter(Boolean).sort(), [2, 2, 2]);
+});
+
+test('v7 remains playable through an online entry navigation after a rejected update, then a real disconnect', async () => {
+  const browser = browserCache();
+  await browser.update(release7);
+  const corrupt = '/assets/cupcakes-v13/app.66723807418a.js';
+  browser.edgeResponse(corrupt, new Response(releaseFile(release11, '/'), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable' }
+  }));
+  await assert.rejects(browser.update(), { message: `Invalid precache asset: ${corrupt}` });
+  assert.deepEqual(await browser.caches.keys(), ['2048cupcakes-static-v7']);
+  const priorCache = await browser.caches.open('2048cupcakes-static-v7');
+  assert.equal(hash(Buffer.from(await (await priorCache.match('/')).arrayBuffer())), hash(releaseFile(release7, '/')));
+  browser.clearHttpCache();
+  const online = await browser.read('/', 'navigate');
+  assert.deepEqual(online, releaseFile(undefined, '/'));
+  assert.equal(hash(Buffer.from(await (await priorCache.match('/')).arrayBuffer())), hash(online));
+  browser.goOffline();
+  const offline = await browser.read('/', 'navigate');
+  assert.deepEqual(offline, online);
+  const { script, style } = gameAssets(offline.toString());
+  const [scriptBytes, styleBytes] = await Promise.all([browser.read(script), browser.read(style)]);
+  assert.equal(script, '/app.js', 'older clients need the already-cached script key after a network navigation');
+  assert.equal(style, '/styles.css', 'older clients need the already-cached stylesheet key');
+  assert.deepEqual(scriptBytes, releaseFile(release7, script));
+  assert.deepEqual(styleBytes, releaseFile(release7, style));
+  const old = mount({ markup: offline.toString(), script: scriptBytes.toString(),
+    saved: { ...active, mergedIndices: [] } });
+  swipe(old, 90, 20);
+  assert.equal(old.current().moves, 2);
+});
+
+
+test('public entry and game remain coherent before worker control or with service workers disabled', () => {
+  for (const path of ['/', '/unblocked/']) {
+    const html = releaseFile(undefined, path);
+    assert.deepEqual(html, releaseFile(release11, path));
+    const assets = gameAssets(html.toString());
+    assert.deepEqual(assets, { script: '/app.js', style: '/styles.css' });
+    const script = releaseFile(undefined, assets.script);
+    assert.deepEqual(script, releaseFile(release11, assets.script));
+    assert.deepEqual(releaseFile(undefined, assets.style), releaseFile(release11, assets.style));
+    const game = mount({ markup: html.toString(), script: script.toString(),
+      saved: { ...active, mergedIndices: [] } });
+    assert.match(game.byId('saveStatus').textContent, /saved board loaded/i);
+    swipe(game, 90, 20);
+    assert.equal(game.current().moves, 2);
+  }
 });

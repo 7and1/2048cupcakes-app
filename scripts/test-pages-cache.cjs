@@ -53,3 +53,25 @@ test('Pages keeps the root fallback and historical asset policy outside the new 
   assert.equal(previous.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(Buffer.from(await previous.arrayBuffer()), readFileSync(directory + '/assets/app.66723807418a.js'));
 });
+
+test('public entries still pair the raw legacy URLs with valid game assets', async () => {
+  for (const path of ['/', '/unblocked/', '/how-to-play/', '/strategy/', '/cupcake-tiles/', '/privacy/', '/terms/']) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /^text\/html(?:;|$)/i);
+    const body = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(body, readFileSync(directory + path + 'index.html'));
+    assert.ok(body.includes('href="/styles.css"'), path);
+    assert.equal(body.includes('src="/app.js"'), path === '/' || path === '/unblocked/', path);
+  }
+  for (const [alias, source, type] of [
+    ['/app.js', script, /^(?:application|text)\/javascript(?:;|$)/i],
+    ['/styles.css', style, /^text\/css(?:;|$)/i]
+  ]) {
+    const response = await get(alias);
+    assert.equal(response.status, 200, alias);
+    assert.match(response.headers.get('content-type'), type);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), readFileSync(directory + alias));
+    assert.deepEqual(readFileSync(directory + alias), readFileSync(directory + source));
+  }
+});

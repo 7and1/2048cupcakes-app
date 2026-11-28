@@ -1,8 +1,12 @@
 const CACHE_PREFIX = '2048cupcakes-static-';
-const CACHE_NAME = `${CACHE_PREFIX}v13-alias-safe`;
+const CACHE_NAME = `${CACHE_PREFIX}v13-stable-entry`;
 const GAME_APP = '/assets/cupcakes-v13/app.66723807418a.js';
 const GAME_STYLES = '/assets/cupcakes-v13/styles.46913ee75dcc.css';
-const V12_ASSET_ALIASES = new Map([
+// Keep the entry URLs usable with an older worker's cached assets. Once this
+// worker controls the page, exact alias requests use these verified bodies.
+const GAME_ASSET_ALIASES = new Map([
+  ['/app.js', GAME_APP],
+  ['/styles.css', GAME_STYLES],
   ['/assets/app.66723807418a.js', GAME_APP],
   ['/assets/styles.46913ee75dcc.css', GAME_STYLES]
 ]);
@@ -21,17 +25,14 @@ const STYLES_CHECK = {
   ]
 };
 const GAME_ASSET_CHECKS = new Map([
-  [GAME_APP, APP_CHECK], ['/app.js', APP_CHECK],
-  [GAME_STYLES, STYLES_CHECK], ['/styles.css', STYLES_CHECK]
+  [GAME_APP, APP_CHECK],
+  [GAME_STYLES, STYLES_CHECK]
 ]);
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   GAME_STYLES,
   GAME_APP,
-  // Preserve the published unversioned URLs for archived pages.
-  '/styles.css',
-  '/app.js',
   '/manifest.webmanifest',
   '/assets/favicon.svg',
   '/assets/apple-touch-icon.png',
@@ -78,7 +79,7 @@ async function matchesGameAsset(response, check) {
 async function putInCache(request, response) {
   if (!response || !response.ok || !isSameOrigin(request)) return response;
   const { pathname } = new URL(request.url);
-  const check = GAME_ASSET_CHECKS.get(V12_ASSET_ALIASES.get(pathname) || pathname);
+  const check = GAME_ASSET_CHECKS.get(GAME_ASSET_ALIASES.get(pathname) || pathname);
   if (check && !(await matchesGameAsset(response, check))) return Response.error();
   const cache = await caches.open(CACHE_NAME);
   cache.put(request, response.clone());
@@ -92,7 +93,7 @@ async function cacheFirst(request) {
   return putInCache(request, await fetch(request));
 }
 
-async function serveV12Asset(path) {
+async function serveGameAssetAlias(path) {
   const response = await cacheFirst(new Request(path));
   if (!response.ok) return Response.error();
   // Keep the old response URL so any relative references still resolve from the old path.
@@ -152,9 +153,9 @@ self.addEventListener('fetch', (event) => {
   if (!isSameOrigin(event.request)) return;
 
   const url = new URL(event.request.url);
-  const v12Asset = url.href === url.origin + url.pathname && V12_ASSET_ALIASES.get(url.pathname);
-  if (v12Asset) {
-    event.respondWith(serveV12Asset(v12Asset));
+  const aliasSource = url.href === url.origin + url.pathname && GAME_ASSET_ALIASES.get(url.pathname);
+  if (aliasSource) {
+    event.respondWith(serveGameAssetAlias(aliasSource));
     return;
   }
 
